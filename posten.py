@@ -228,9 +228,37 @@ def veroeffentlichen(kennung, ich, token, erledigt):
     print("Veröffentlicht.")
 
 
+WERTE = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions",
+         "ig_reels_avg_watch_time", "ig_reels_video_view_total_time", "reels_skip_rate"]
+
+
+def zahlen():
+    token = token_holen()
+    ich = konto(token)
+    ergebnis = {"zeit": jetzt().isoformat(), "konto": api("GET", ich, token, fields="followers_count,media_count"), "beitraege": [], "fehlend": {}}
+    for m in api("GET", f"{ich}/media", token, fields="id,caption,timestamp,permalink", limit="60").get("data", []):
+        werte = {}
+        for w in WERTE:  # einzeln, damit ein nicht unterstützter Wert die anderen nicht mitreißt
+            if w in ergebnis["fehlend"]:
+                continue
+            try:
+                d = api("GET", f"{m['id']}/insights", token, metric=w)["data"]
+                werte[w] = d[0]["values"][0]["value"] if d else None
+            except (Fehler, KeyError, IndexError) as e:
+                ergebnis["fehlend"][w] = str(e)
+        ergebnis["beitraege"].append({**m, "werte": werte})
+    pw = os.urandom(32).hex()
+    kopf = lauf("openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", str(Z / "zahlen_oeffentlich.pem"), "-pkeyopt",
+                "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256", input=pw.encode())
+    (Z / "zahlen").mkdir(exist_ok=True)
+    (Z / "zahlen" / f"{jetzt():%Y-%m-%dT%H%M}.bin").write_bytes(kopf + aes(json.dumps(ergebnis, ensure_ascii=False).encode(), pw))
+    print("Zahlen gespeichert.")
+    sichern("Zahlen")
+
+
 if __name__ == "__main__":
     try:
-        {"einrichten": einrichten, "posten": posten}[sys.argv[1]]()
+        {"einrichten": einrichten, "posten": posten, "zahlen": zahlen}[sys.argv[1]]()
     except Fehler as e:
         print(f"::error::{e}")
         sys.exit(1)
