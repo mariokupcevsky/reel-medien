@@ -1,0 +1,23 @@
+name: Posten
+on:
+  workflow_dispatch:
+  schedule:
+    # Uhrzeiten in UTC. Der zweite und dritte Lauf holen nach, falls der erste ausfällt.
+    - cron: "7 17 * * *"
+    - cron: "37 17 * * *"
+    - cron: "37 18 * * *"
+permissions:
+  contents: write
+concurrency: ablauf
+jobs:
+  posten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 posten.py posten
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}

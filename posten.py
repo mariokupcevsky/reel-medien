@@ -1,0 +1,236 @@
+"""Veröffentlicht zur geplanten Zeit das nächste verschlüsselte Paket über die Instagram-Schnittstelle.
+
+  posten.py einrichten   erzeugt das Schlüsselpaar für die Pakete (einmalig, prüft auch das Konto)
+  posten.py posten       veröffentlicht höchstens ein fälliges Paket
+
+Braucht IG_TOKEN (GitHub-Secret). Die Protokolle dieses Projekts sind öffentlich:
+hier wird deshalb nie ein Schlüssel, eine Bildunterschrift oder ein Kontoname ausgegeben.
+"""
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = os.environ.get("IG_API", "https://graph.facebook.com")
+VERSION = os.environ.get("IG_VERSION", "v26.0")
+KONTO_HASH = os.environ.get("KONTO_HASH", "f14c997138bdef711da0fd89eb7e74407e97984d5d194402cb2ee31abd6a5b94")  # sha256 des Kontonamens
+REPO = os.environ.get("GITHUB_REPOSITORY", "")
+ROH = os.environ.get("ROH_URL", f"https://raw.githubusercontent.com/{REPO}")
+WARTEN = float(os.environ.get("WARTEN", "60"))
+SPAETESTENS = dt.timedelta(hours=20)  # ältere Termine nicht nachholen, sonst kippt die Reihenfolge
+W = pathlib.Path(os.environ.get("ARBEITSORDNER", "."))
+Z = W / "zustand"
+GEHEIM = os.environ.get("IG_TOKEN", "").strip()
+
+
+class Fehler(Exception):
+    pass
+
+
+def jetzt():
+    f = os.environ.get("JETZT")
+    return dt.datetime.fromisoformat(f) if f else dt.datetime.now(dt.timezone.utc)
+
+
+def lauf(*a, **k):
+    r = subprocess.run(a, capture_output=True, **k)
+    if r.returncode:
+        raise Fehler(f"{a[0]} {a[1]} fehlgeschlagen")
+    return r.stdout
+
+
+def aes(daten, passwort, auf=False):
+    return lauf("openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", *(["-d"] if auf else ["-salt"]),
+                "-pass", "env:PW", input=daten, env={**os.environ, "PW": passwort})
+
+
+def git(*a):
+    return lauf("git", "-C", str(W), *a).decode().strip()
+
+
+def sichern(text):
+    git("add", "-A")
+    if git("status", "--porcelain"):
+        git("commit", "-m", text)
+        for versuch in range(3):
+            try:
+                git("push", "origin", "HEAD:main")
+                return
+            except Fehler:
+                time.sleep(2)
+                git("pull", "--rebase", "origin", "main")
+        raise Fehler("git push fehlgeschlagen")
+
+
+def api(methode, pfad, token, **felder):
+    url = f"{API}/{VERSION}/{pfad}"
+    daten = None
+    if methode == "GET":
+        url += "?" + urllib.parse.urlencode(felder)
+    else:
+        daten = json.dumps(felder).encode()
+    anfrage = urllib.request.Request(url, daten, {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, method=methode)
+    try:
+        with urllib.request.urlopen(anfrage, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            f = json.load(e).get("error", {})
+        except ValueError:
+            f = {}
+        raise Fehler(f"Schnittstelle meldet HTTP {e.code}, Code {f.get('code')}, Untercode {f.get('error_subcode')}, Art {f.get('type')}") from None
+    except urllib.error.URLError:
+        raise Fehler("Schnittstelle nicht erreichbar") from None
+
+
+def konto(token):
+    """Kennung des erwarteten Kontos. Andere Konten, die der Schlüssel sieht, werden nie benutzt."""
+    for k in api("GET", "me/assigned_instagram_accounts", token, fields="id,username", limit="100").get("data", []):
+        if hashlib.sha256(k.get("username", "").lower().encode()).hexdigest() == KONTO_HASH:
+            return k["id"]
+    raise Fehler("Der Schlüssel sieht das erwartete Konto nicht. Es wird nichts veröffentlicht.")
+
+
+def lies(name, sonst):
+    p = Z / name
+    return json.loads(p.read_text()) if p.exists() else sonst
+
+
+def schreib(name, wert):
+    (Z / name).write_text(json.dumps(wert, indent=1) + "\n")
+
+
+def token_holen():
+    if not GEHEIM:
+        raise Fehler("IG_TOKEN fehlt in den Secrets")
+    return GEHEIM
+
+
+def einrichten():
+    konto(token_holen())
+    print("Konto geprüft.")
+    Z.mkdir(exist_ok=True)
+    try:
+        privat()
+        print("Schlüsselpaar ist schon da.")
+    except Fehler:
+        pem = lauf("openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072")
+        (Z / "privat.enc").write_bytes(aes(pem, GEHEIM))
+        (Z / "oeffentlich.pem").write_bytes(lauf("openssl", "pkey", "-pubout", input=pem))
+        print("Schlüsselpaar erzeugt.")
+    sichern("Einrichtung")
+
+
+def privat():
+    p = Z / "privat.enc"
+    if not p.exists():
+        raise Fehler("Noch nicht eingerichtet")
+    pem = aes(p.read_bytes(), GEHEIM, auf=True)
+    if b"PRIVATE KEY" not in pem:
+        raise Fehler("Schlüsselpaar passt nicht zum Secret")
+    return pem
+
+
+def auspacken(kennung):
+    """Paket: 384 Byte RSA-OAEP(Passwort) + AES(4 Byte Länge + JSON + Video)."""
+    roh = (W / "pakete" / f"{kennung}.bin").read_bytes()
+    with tempfile.TemporaryDirectory() as d:
+        k = pathlib.Path(d) / "k"
+        k.touch(mode=0o600)
+        k.write_bytes(privat())
+        pw = lauf("openssl", "pkeyutl", "-decrypt", "-inkey", str(k), "-pkeyopt", "rsa_padding_mode:oaep",
+                  "-pkeyopt", "rsa_oaep_md:sha256", input=roh[:384]).decode()
+    klar = aes(roh[384:], pw, auf=True)
+    n = int.from_bytes(klar[:4], "big")
+    kopf = json.loads(klar[4:4 + n])
+    video = klar[4 + n:]
+    if hashlib.sha256(video).hexdigest() != kopf["sha256"]:
+        raise Fehler("Paket ist beschädigt")
+    return kopf, video
+
+
+def erreichbar(url, laenge):
+    for _ in range(20):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                if len(r.read()) == laenge:
+                    return
+        except urllib.error.URLError:
+            pass
+        time.sleep(WARTEN / 6)
+    raise Fehler("Video ist unter der öffentlichen Adresse nicht erreichbar")
+
+
+def schon_da(ich, token, text):
+    medien = api("GET", f"{ich}/media", token, fields="caption,timestamp", limit="10")
+    return any((m.get("caption") or "").strip() == text.strip() for m in medien.get("data", []))
+
+
+def posten():
+    token = token_holen()
+    ich = konto(token)
+    erledigt = lies("erledigt.json", {})
+    for rest in (W / "oeffentlich").glob("*.mp4"):  # Überbleibsel eines abgebrochenen Laufs
+        rest.unlink()
+    faellig = []
+    for p in json.loads((W / "plan.json").read_text()):
+        seit = jetzt() - dt.datetime.fromisoformat(p["zeit"])
+        if dt.timedelta(0) <= seit <= SPAETESTENS and "fertig" not in erledigt.get(p["id"], {}):
+            if "nach" in p and "fertig" not in erledigt.get(p["nach"], {}):
+                print("Ausgelassen: Der zugehörige erste Teil ist nicht erschienen.")
+                continue
+            faellig.append(p["id"])
+    if faellig:
+        veroeffentlichen(faellig[0], ich, token, erledigt)
+    else:
+        print("Nichts fällig.")
+    sichern("Stand")
+
+
+def veroeffentlichen(kennung, ich, token, erledigt):
+    kopf, video = auspacken(kennung)
+    fertig = lambda: (erledigt.__setitem__(kennung, {"fertig": jetzt().isoformat()}), schreib("erledigt.json", erledigt))
+    if kennung in erledigt and schon_da(ich, token, kopf["text"]):
+        fertig()
+        print("War schon veröffentlicht, Stand nachgetragen.")
+        return
+    datei = W / "oeffentlich" / f"{kennung}.mp4"
+    datei.parent.mkdir(exist_ok=True)
+    datei.write_bytes(video)
+    sichern("Video")
+    url = f"{ROH}/{git('rev-parse', 'HEAD')}/oeffentlich/{kennung}.mp4"
+    erreichbar(url, len(video))
+    behaelter = api("POST", f"{ich}/media", token, media_type="REELS", video_url=url, caption=kopf["text"])["id"]
+    for _ in range(10):
+        stand = api("GET", behaelter, token, fields="status_code")["status_code"]
+        if stand == "FINISHED":
+            break
+        if stand in ("ERROR", "EXPIRED"):
+            raise Fehler(f"Instagram konnte das Video nicht verarbeiten: {stand}")
+        time.sleep(WARTEN / 2)
+    else:
+        raise Fehler("Instagram ist mit dem Video nicht rechtzeitig fertig geworden")
+    # Vor dem Veröffentlichen vermerken: bricht der Lauf danach ab, prüft der nächste erst das Konto
+    erledigt[kennung] = {"versucht": jetzt().isoformat()}
+    schreib("erledigt.json", erledigt)
+    sichern("Versuch")
+    api("POST", f"{ich}/media_publish", token, creation_id=behaelter)
+    fertig()
+    datei.unlink()
+    print("Veröffentlicht.")
+
+
+if __name__ == "__main__":
+    try:
+        {"einrichten": einrichten, "posten": posten}[sys.argv[1]]()
+    except Fehler as e:
+        print(f"::error::{e}")
+        sys.exit(1)

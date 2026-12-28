@@ -1,0 +1,17 @@
+name: Einrichten
+on: workflow_dispatch
+permissions:
+  contents: write
+concurrency: ablauf
+jobs:
+  einrichten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 posten.py einrichten
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
