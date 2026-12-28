@@ -56,6 +56,22 @@ def seite():
     raise Fehler("Der Schlüssel sieht die erwartete Seite nicht")
 
 
+def pruefen():
+    """Zeilen ohne Namen und Kennungen: was der Schlüssel darf und ob er nur die erwartete Seite sieht."""
+    token = os.environ["FB_TOKEN"].strip()
+    aus = []
+    for name, frage in (("Seiten", lambda: len(api("GET", "me/accounts", token, fields="id", limit="100")["data"])),
+                        ("Erwartete Seite", lambda: "ja" if seite() else "nein"),
+                        ("Rechte", lambda: ", ".join(sorted(r["permission"] for r in api("GET", "me/permissions", token)["data"] if r["status"] == "granted"))),
+                        ("Ablauf", lambda: api("GET", "debug_token", token, input_token=token)["data"].get("expires_at") or "keiner"),
+                        ("Rechte laut Prüfung", lambda: ", ".join(sorted(api("GET", "debug_token", token, input_token=token)["data"].get("scopes", []))))):
+        try:
+            aus.append(f"{name}: {frage()}")
+        except (Fehler, KeyError) as e:
+            aus.append(f"{name}: Fehler, {e}")
+    return aus
+
+
 def reels(ich, token, felder="id,description", limit="25"):
     return api("GET", f"{ich}/video_reels", token, fields=felder, limit=limit).get("data", [])
 

@@ -1,6 +1,7 @@
 """Eigener Ablauf für die Facebook-Seite, getrennt von posten.py. Ohne FB_TOKEN passiert nichts.
 
   facebook_lauf.py posten   veröffentlicht höchstens ein Reel, das vor kurzem auf Instagram erschienen ist
+  facebook_lauf.py pruefen  zeigt Rechte des Schlüssels als Hinweis am Lauf und holt die Zahlen, postet nichts
   facebook_lauf.py zahlen   legt die Zahlen der Seite verschlüsselt in zustand/zahlen_facebook/ ab
 
 Eigener Stand in zustand/facebook.json, damit sich die Abläufe nicht in die Quere kommen. Protokolle sind öffentlich.
@@ -48,12 +49,18 @@ def zahlen():
     print("Zahlen gespeichert.")
 
 
+def pruefen():
+    for zeile in facebook.pruefen():
+        print(f"::notice::{zeile}")
+    zahlen()
+
+
 if __name__ == "__main__":
     if not facebook.bereit():
         print("FB_TOKEN ist nicht eingetragen, es passiert nichts.")
         sys.exit()
     try:
-        {"posten": posten, "zahlen": zahlen}[sys.argv[1]]()
+        {"posten": posten, "zahlen": zahlen, "pruefen": pruefen}[sys.argv[1]]()
     except (p.Fehler, facebook.Fehler) as e:
         print(f"::error::{e}")
         sys.exit(1)
