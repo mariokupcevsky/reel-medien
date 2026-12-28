@@ -20,6 +20,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import youtube
+
 API = os.environ.get("IG_API", "https://graph.facebook.com")
 VERSION = os.environ.get("IG_VERSION", "v26.0")
 KONTO_HASH = os.environ.get("KONTO_HASH", "f14c997138bdef711da0fd89eb7e74407e97984d5d194402cb2ee31abd6a5b94")  # sha256 des Kontonamens
@@ -27,6 +29,7 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "")
 ROH = os.environ.get("ROH_URL", f"https://raw.githubusercontent.com/{REPO}")
 WARTEN = float(os.environ.get("WARTEN", "60"))
 SPAETESTENS = dt.timedelta(hours=20)  # ältere Termine nicht nachholen, sonst kippt die Reihenfolge
+YT_SPAETESTENS = dt.timedelta(hours=48)
 W = pathlib.Path(os.environ.get("ARBEITSORDNER", "."))
 Z = W / "zustand"
 GEHEIM = os.environ.get("IG_TOKEN", "").strip()
@@ -209,10 +212,44 @@ def posten():
                 print("Ausgelassen: Der zugehörige erste Teil ist nicht erschienen.")
                 continue
             faellig.append(p)
-    if not faellig:
+    fehler = None
+    if faellig:
+        try:
+            fehler = instagram(faellig, erledigt)
+        except Fehler as e:
+            fehler = e
+    else:
         print("Nichts fällig.")
-        sichern("Stand")
+    try:
+        auf_youtube(erledigt)
+    except (Fehler, youtube.Fehler) as e:  # YouTube hält Instagram nie auf
+        print(f"::warning::YouTube: {e}")
+        fehler = fehler or Fehler("YouTube-Upload fehlgeschlagen, nächster Lauf versucht es wieder")
+    sichern("Stand")
+    if fehler:
+        raise fehler
+
+
+def auf_youtube(erledigt):
+    """Lädt höchstens ein Reel hoch, das auf Instagram schon erschienen ist. Ohne Anmeldung passiert nichts."""
+    if not (Z / "youtube.enc").exists():
         return
+    for p in json.loads((W / "plan.json").read_text()):
+        stand = erledigt.get(p["id"], {})
+        if not p.get("youtube") or "fertig" not in stand or "youtube" in stand:
+            continue
+        if jetzt() - dt.datetime.fromisoformat(stand["fertig"]) > YT_SPAETESTENS:
+            continue
+        kopf, video = auspacken(p["id"])
+        youtube.hochladen(video, kopf["yt_titel"], kopf["yt_text"])
+        stand["youtube"] = jetzt().isoformat()
+        schreib("erledigt.json", erledigt)
+        print("Auf YouTube hochgeladen.")
+        return
+
+
+def instagram(faellig, erledigt):
+    """Fällige Kommentare und höchstens ein Video. Gibt einen Kommentarfehler zurück, statt ihn zu werfen."""
     token = token_holen()
     ich = konto(token)
     fehler = None
@@ -225,9 +262,7 @@ def posten():
     videos = [p["id"] for p in faellig if p.get("art") != "kommentar"]
     if videos:
         veroeffentlichen(videos[0], ich, token, erledigt)
-    sichern("Stand")
-    if fehler:
-        raise fehler
+    return fehler
 
 
 def veroeffentlichen(kennung, ich, token, erledigt):

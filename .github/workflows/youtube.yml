@@ -1,0 +1,24 @@
+name: YouTube anmelden
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [anstoss/youtube]
+permissions:
+  contents: write
+# Eigene Gruppe: Das Warten auf den Code darf das Posten nicht aufhalten.
+concurrency: youtube
+jobs:
+  anmelden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 youtube.py anmelden
+          python3 -c "import posten; posten.sichern('YouTube')"
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
