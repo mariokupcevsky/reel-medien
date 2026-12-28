@@ -1,0 +1,28 @@
+name: Facebook
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [anstoss/facebook]
+  workflow_run:  # startet nach jedem Lauf der beiden anderen Abläufe
+    workflows: [Posten, Zahlen]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: write
+concurrency: facebook
+jobs:
+  facebook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 facebook_lauf.py ${{ github.event.workflow_run.name == 'Zahlen' && 'zahlen' || 'posten' }}
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          FB_TOKEN: ${{ secrets.FB_TOKEN }}
