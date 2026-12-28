@@ -1,7 +1,8 @@
 """Veröffentlicht zur geplanten Zeit das nächste verschlüsselte Paket über die Instagram-Schnittstelle.
 
   posten.py einrichten   erzeugt das Schlüsselpaar für die Pakete (einmalig, prüft auch das Konto)
-  posten.py posten       veröffentlicht höchstens ein fälliges Paket
+  posten.py posten       veröffentlicht fällige Kommentare und höchstens ein fälliges Video
+  posten.py zahlen       legt die Statistik der letzten Beiträge verschlüsselt in zustand/zahlen/ ab
 
 Braucht IG_TOKEN (GitHub-Secret). Die Protokolle dieses Projekts sind öffentlich:
 hier wird deshalb nie ein Schlüssel, eine Bildunterschrift oder ein Kontoname ausgegeben.
@@ -174,6 +175,28 @@ def schon_da(ich, token, text):
     return any((m.get("caption") or "").strip() == text.strip() for m in medien.get("data", []))
 
 
+def kommentieren(p, ich, token, erledigt):
+    """Schreibt den Text des Pakets als Kommentar unter den Beitrag, zu dem p["nach"] gehört."""
+    text = auspacken(p["id"])[0]["text"].strip()
+    beitrag = auspacken(p["nach"])[0]["text"].strip()
+    medien = api("GET", f"{ich}/media", token, fields="id,caption", limit="50").get("data", [])
+    ziel = next((m["id"] for m in medien if (m.get("caption") or "").strip() == beitrag), None)
+    if not ziel:
+        raise Fehler("Der Beitrag zum Kommentar wurde nicht gefunden")
+    if p["id"] in erledigt:  # ein früherer Lauf brach ab: nicht doppelt schreiben
+        da = api("GET", f"{ziel}/comments", token, fields="text", limit="50").get("data", [])
+    else:
+        da = []
+        erledigt[p["id"]] = {"versucht": jetzt().isoformat()}
+        schreib("erledigt.json", erledigt)
+        sichern("Versuch")
+    if not any(k.get("text", "").strip() == text for k in da):
+        api("POST", f"{ziel}/comments", token, message=text)
+    erledigt[p["id"]] = {"fertig": jetzt().isoformat()}
+    schreib("erledigt.json", erledigt)
+    print("Kommentar geschrieben.")
+
+
 def posten():
     erledigt = lies("erledigt.json", {})
     for rest in (W / "oeffentlich").glob("*.mp4"):  # Überbleibsel eines abgebrochenen Laufs
@@ -185,14 +208,26 @@ def posten():
             if "nach" in p and "fertig" not in erledigt.get(p["nach"], {}):
                 print("Ausgelassen: Der zugehörige erste Teil ist nicht erschienen.")
                 continue
-            faellig.append(p["id"])
-    if faellig:
-        token = token_holen()
-        ich = konto(token)
-        veroeffentlichen(faellig[0], ich, token, erledigt)
-    else:
+            faellig.append(p)
+    if not faellig:
         print("Nichts fällig.")
+        sichern("Stand")
+        return
+    token = token_holen()
+    ich = konto(token)
+    fehler = None
+    for p in faellig:
+        if p.get("art") == "kommentar":
+            try:
+                kommentieren(p, ich, token, erledigt)
+            except Fehler as e:  # ein Kommentar darf das nächste Video nicht aufhalten
+                fehler = e
+    videos = [p["id"] for p in faellig if p.get("art") != "kommentar"]
+    if videos:
+        veroeffentlichen(videos[0], ich, token, erledigt)
     sichern("Stand")
+    if fehler:
+        raise fehler
 
 
 def veroeffentlichen(kennung, ich, token, erledigt):
