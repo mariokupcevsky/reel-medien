@@ -175,8 +175,6 @@ def schon_da(ich, token, text):
 
 
 def posten():
-    token = token_holen()
-    ich = konto(token)
     erledigt = lies("erledigt.json", {})
     for rest in (W / "oeffentlich").glob("*.mp4"):  # Überbleibsel eines abgebrochenen Laufs
         rest.unlink()
@@ -189,6 +187,8 @@ def posten():
                 continue
             faellig.append(p["id"])
     if faellig:
+        token = token_holen()
+        ich = konto(token)
         veroeffentlichen(faellig[0], ich, token, erledigt)
     else:
         print("Nichts fällig.")
