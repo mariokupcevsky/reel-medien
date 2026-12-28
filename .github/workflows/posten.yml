@@ -1,6 +1,9 @@
 name: Posten
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [anstoss/posten]
   schedule:
     # Uhrzeiten in UTC. Der zweite und dritte Lauf holen nach, falls der erste ausfällt.
     - cron: "7 17 * * *"

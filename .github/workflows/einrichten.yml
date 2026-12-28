@@ -1,5 +1,9 @@
 name: Einrichten
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [anstoss/einrichten]
 permissions:
   contents: write
 concurrency: ablauf
