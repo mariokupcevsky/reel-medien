@@ -16,7 +16,7 @@ HOCH = os.environ.get("FB_HOCH", "https://rupload.facebook.com")
 VERSION = os.environ.get("FB_VERSION", "v26.0")
 SEITE_HASH = os.environ.get("SEITE_HASH", "5f5f0d630cdb38bf88a93a3fc6faca25742e1611dbe64458ba129d60c0165131")  # sha256 des Seitennamens, klein, gerades Hochkomma
 WARTEN = float(os.environ.get("WARTEN", "60"))
-WERTE = ["blue_reels_play_count", "fb_reels_total_plays", "post_impressions_unique", "post_video_avg_time_watched", "post_video_social_actions"]
+WERTE = ["blue_reels_play_count", "fb_reels_total_plays", "post_total_media_view_unique", "post_media_view", "post_video_views_unique", "post_video_view_time", "post_video_avg_time_watched", "post_video_social_actions"]
 
 
 class Fehler(Exception):
