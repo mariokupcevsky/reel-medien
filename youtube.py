@@ -104,6 +104,24 @@ def zugang():
     return j["access_token"]
 
 
+def statistik():
+    """Öffentliche Zähler der letzten 50 eigenen Videos: Aufrufe, Likes, Kommentare."""
+    token = zugang()
+    auth = {"Authorization": f"Bearer {token}"}
+    liste = kanal_pruefen(token)
+    s, _, j = ruf("GET", f"{API}/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId={liste}", kopf=auth)
+    if s != 200:
+        raise Fehler(f"Uploads nicht lesbar: HTTP {s}, {grund(j)}")
+    ids = ",".join(i["contentDetails"]["videoId"] for i in j.get("items", []))
+    if not ids:
+        return []
+    s, _, j = ruf("GET", f"{API}/youtube/v3/videos?part=snippet,statistics,status&id={ids}", kopf=auth)
+    if s != 200:
+        raise Fehler(f"Zahlen nicht lesbar: HTTP {s}, {grund(j)}")
+    return [{"id": v["id"], "titel": v["snippet"]["title"], "zeit": v["snippet"]["publishedAt"], "sichtbar": v["status"]["privacyStatus"], "werte": v["statistics"]}
+            for v in j.get("items", [])]
+
+
 def hochladen(video, titel, text):
     """Lädt öffentlich hoch und gibt die Kennung zurück. Liegt der Titel schon unter den letzten Uploads, passiert nichts."""
     titel = titel.strip()

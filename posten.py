@@ -317,6 +317,11 @@ def zahlen():
             except (Fehler, KeyError, IndexError) as e:
                 ergebnis["fehlend"][w] = str(e)
         ergebnis["beitraege"].append({**m, "werte": werte})
+    if (Z / "youtube.enc").exists():
+        try:
+            ergebnis["youtube"] = youtube.statistik()
+        except youtube.Fehler as e:
+            ergebnis["fehlend"]["youtube"] = str(e)
     pw = os.urandom(32).hex()
     kopf = lauf("openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", str(Z / "zahlen_oeffentlich.pem"), "-pkeyopt",
                 "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256", input=pw.encode())
