@@ -89,7 +89,10 @@ def hochladen(video, text):
         raise Fehler("Das Video wurde nicht angenommen")
     api("POST", f"{ich}/video_reels", token, upload_phase="finish", video_id=kennung, video_state="PUBLISHED", description=text)
     for _ in range(10):
-        s = api("GET", kennung, token, fields="status").get("status", {})
+        try:
+            s = api("GET", kennung, token, fields="status").get("status", {})
+        except Fehler:  # direkt nach dem Veröffentlichen kennt Facebook das Video manchmal kurz nicht (Code 100/33)
+            s = {}
         if (s.get("publishing_phase") or {}).get("status") == "complete":
             return True
         if s.get("video_status") == "error" or any((s.get(p) or {}).get("status") == "error" for p in ("processing_phase", "publishing_phase")):
