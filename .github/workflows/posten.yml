@@ -12,8 +12,6 @@ on:
     - cron: "7 17 * * *"
     - cron: "37 17 * * *"
     - cron: "37 18 * * *"
-    # Probe, ob der Zeitplan überhaupt startet. Danach entfernen.
-    - cron: "11,26,41,56 19-21 * * *"
 permissions:
   contents: write
 concurrency: ablauf
